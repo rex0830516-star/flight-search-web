@@ -14,6 +14,7 @@
   <div class="brand">TW → JP KR CN</div>
   <h1>找出最便宜的直飛週末</h1>
   <p>選好從哪裡出發、星期幾去星期幾回、預算多少，把每一週的直飛來回票價排進日曆給你看。</p>
+  <img class="hero-art" src="/static/hero.svg" width="360" height="210" alt="週五下班，Q版貓咪上班族坐著紙飛機飛出國">
 </div></div>
 
 <div class="wrap">
@@ -41,11 +42,26 @@
       <div class="wd" id="depWd" role="group" aria-labelledby="depL"></div>
       <span class="fieldlabel" id="retL">回程星期</span>
       <div class="wd" id="retWd" role="group" aria-labelledby="retL"></div>
+      <span class="fieldlabel" id="wkL">玩幾天</span>
+      <div class="weeks" id="weeks" role="group" aria-labelledby="wkL"></div>
       <div class="stay" id="stay"></div>
 
       <div class="row2">
-        <div><label class="fieldlabel" for="start">最早出發</label><input class="input" type="date" id="start"></div>
-        <div><label class="fieldlabel" for="end">最晚出發</label><input class="input" type="date" id="end"></div>
+        <div><span class="fieldlabel" id="startL">最早出發</span>
+          <button type="button" class="datebtn" id="startBtn" aria-expanded="false" aria-controls="cal" aria-labelledby="startL startLbl"><span id="startLbl"></span><span class="caret" aria-hidden="true">▾</span></button></div>
+        <div><span class="fieldlabel" id="endL">最晚出發</span>
+          <button type="button" class="datebtn" id="endBtn" aria-expanded="false" aria-controls="cal" aria-labelledby="endL endLbl"><span id="endLbl"></span><span class="caret" aria-hidden="true">▾</span></button></div>
+      </div>
+      <input type="hidden" id="start"><input type="hidden" id="end">
+      <div class="calpop" id="cal" hidden>
+        <div class="cal-head">
+          <button type="button" class="cal-nav" id="calPrev" aria-label="上個月">‹</button>
+          <b id="calTitle"></b>
+          <button type="button" class="cal-nav" id="calNext" aria-label="下個月">›</button>
+        </div>
+        <div class="cal-hint" id="calHint"></div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="cal-foot"><span id="calInfo"></span><button type="button" class="dd-x" id="calDone">完成</button></div>
       </div>
       <label class="fieldlabel" for="price">來回預算上限</label>
       <div class="money"><span>NT$</span><input class="input" type="number" id="price" min="500" step="100" inputmode="numeric"></div>
@@ -91,6 +107,12 @@ function wdButtons(el,key){
   el.onclick=e=>{const b=e.target.closest("button");if(!b)return;S[key]=+b.dataset.i;render();};
 }
 wdButtons($("depWd"),"dep"); wdButtons($("retWd"),"ret");
+S.weeks=0;
+const WK_LABEL=["同一週","隔一週","隔兩週","隔三週"];
+$("weeks").innerHTML=WK_LABEL.map((w,i)=>`<button type="button" data-k="${i}" aria-pressed="false"><b></b><small>${w}回</small></button>`).join("");
+$("weeks").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.weeks=+b.dataset.k;render();};
+const baseGap=()=>((S.ret-S.dep)%7+7)%7||7;
+const nights=()=>baseGap()+7*S.weeks;
 
 // ---------- 摘要顯示 ----------
 function destSummary(){
@@ -105,6 +127,11 @@ function destSummary(){
   }
   return [cs.join(" "),cs.map(c=>`${AIRPORTS[c][0]} ${by[c]}`).join("、")];
 }
+const md=d=>`${d.getMonth()+1}/${d.getDate()}`;
+const D=s=>new Date(s+"T00:00:00");
+function fmtDay(s){ if(!s) return "選擇日期"; const d=D(s); return `${d.getFullYear()!==new Date().getFullYear()?d.getFullYear()+"/":""}${md(d)}（${WD[(d.getDay()+6)%7]}）`; }
+function firstDep(){ const s=D($("start").value),e=D($("end").value); if(isNaN(s)||isNaN(e)) return null;
+  const d=new Date(s); d.setDate(d.getDate()+((S.dep-((d.getDay()+6)%7))+7)%7); return d<=e?d:null; }
 function tripCount(){
   const s=new Date($("start").value+"T00:00:00"),e=new Date($("end").value+"T00:00:00");
   if(isNaN(s)||isNaN(e)||e<s) return 0;
@@ -117,18 +144,79 @@ function render(){
   $("destCode").style.fontSize=c.length>4?"30px":"";
   $("depWd").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.i===S.dep));
   $("retWd").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.i===S.ret));
-  const gap=((S.ret-S.dep)%7+7)%7||7;
-  $("stay").textContent=`週${WD[S.dep]}出發，週${WD[S.ret]}回來，住 ${gap} 晚`;
+  $("weeks").querySelectorAll("button").forEach(b=>{const k=+b.dataset.k;b.setAttribute("aria-pressed",k===S.weeks);b.querySelector("b").textContent=`${baseGap()+7*k} 晚`;});
+  const ex=firstDep();
+  if(ex){const r=new Date(ex);r.setDate(r.getDate()+nights());
+    $("stay").textContent=`例如 ${md(ex)}（${WD[S.dep]}）出發，${md(r)}（${WD[S.ret]}）回來，${nights()+1} 天 ${nights()} 夜`;}
+  else $("stay").textContent=`週${WD[S.dep]}出發，週${WD[S.ret]}回來，${nights()+1} 天 ${nights()} 夜`;
+  $("startLbl").textContent=fmtDay($("start").value); $("endLbl").textContent=fmtDay($("end").value);
   const sel=[...S.dest].sort().join();
   $("quick").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.set===sel));
   const n2=tripCount(),el=$("estimate"),gf=$("src_gf").checked;
   if(!n2){el.className="note err";el.textContent="這段期間沒有符合的出發日，請調整日期。";return}
   const need=n2*S.dest.size;
   el.className="note"+(gf&&need>GF_MAX?" warn":"");
-  el.textContent=`共 ${n2} 個週次 × ${S.dest.size} 個機場。`+(gf?(need>GF_MAX
+  el.textContent=`共 ${n2} 個出發日 × ${S.dest.size} 個機場。`+(gf?(need>GF_MAX
     ?`Google 需查 ${need} 組，單次最多 ${GF_MAX} 組，查不完的部分再搜一次會接著查。`
     :`Google 約需 ${Math.max(1,Math.round(need*0.7/60))} 分鐘。`):"");
 }
+
+// ---------- 下拉月曆（選出發區間） ----------
+let calMode=null, calMonth=null;
+const today0=()=>{const t=new Date();t.setHours(0,0,0,0);return t;};
+function openCal(m){
+  if(calMode===m){closeCal();return}
+  if(mode) closeMenu();
+  calMode=m; const v=D($(m).value); calMonth=new Date((isNaN(v)?today0():v).getFullYear(),(isNaN(v)?today0():v).getMonth(),1);
+  $("cal").hidden=false; drawCal();
+  $("startBtn").setAttribute("aria-expanded",m==="start"); $("endBtn").setAttribute("aria-expanded",m==="end");
+}
+function closeCal(){
+  if(!calMode) return; calMode=null; $("cal").hidden=true;
+  $("startBtn").setAttribute("aria-expanded",false); $("endBtn").setAttribute("aria-expanded",false);
+}
+function drawCal(){
+  const s=$("start").value, e=$("end").value, t=today0(), tIso=iso(t);
+  const y=calMonth.getFullYear(), m=calMonth.getMonth();
+  $("calTitle").textContent=`${y} 年 ${m+1} 月`;
+  $("calPrev").disabled = y===t.getFullYear() && m===t.getMonth();
+  $("calHint").textContent = calMode==="start"?"點選最早出發的日期":"點選最晚出發的日期";
+  const lead=(new Date(y,m,1).getDay()+6)%7, days=new Date(y,m+1,0).getDate();
+  let h=WD.map(w=>`<span class="cal-w">${w}</span>`).join("")+"<span></span>".repeat(lead);
+  for(let i=1;i<=days;i++){
+    const dIso=`${y}-${String(m+1).padStart(2,"0")}-${String(i).padStart(2,"0")}`, wd=(new Date(y,m,i).getDay()+6)%7;
+    const inR=s&&e&&dIso>=s&&dIso<=e, past=dIso<tIso;
+    const cls=["cal-d", inR?"in":"", dIso===s?"s":"", dIso===e?"e":"", inR&&wd===S.dep?"dep":"", dIso===tIso?"today":""].join(" ");
+    h+=`<button type="button" class="${cls}" data-d="${dIso}" ${past?"disabled":""} aria-label="${m+1}月${i}日 週${WD[wd]}">${i}</button>`;
+  }
+  $("calGrid").innerHTML=h;
+  const n=tripCount();
+  $("calInfo").innerHTML = n?`<i class="dot"></i>${n} 個週${WD[S.dep]}出發日`:"這段期間沒有出發日";
+}
+$("calGrid").onclick=e=>{
+  const b=e.target.closest("button.cal-d"); if(!b||b.disabled) return;
+  const d=b.dataset.d;
+  if(calMode==="start"){
+    $("start").value=d;
+    if(!$("end").value||$("end").value<d){ const x=D(d); x.setMonth(x.getMonth()+1); $("end").value=iso(x); }
+    calMode="end"; $("startBtn").setAttribute("aria-expanded",false); $("endBtn").setAttribute("aria-expanded",true);
+  } else {
+    if(d<$("start").value){ $("start").value=d; }
+    else {
+      const max=D($("start").value); max.setDate(max.getDate()+400);
+      $("end").value = d>iso(max)?iso(max):d;
+      render(); drawCal(); setTimeout(closeCal,180); return;
+    }
+  }
+  render(); drawCal();
+};
+$("calPrev").onclick=()=>{calMonth.setMonth(calMonth.getMonth()-1);drawCal();};
+$("calNext").onclick=()=>{calMonth.setMonth(calMonth.getMonth()+1);drawCal();};
+$("calDone").onclick=closeCal;
+$("startBtn").onclick=()=>openCal("start");
+$("endBtn").onclick=()=>openCal("end");
+document.addEventListener("click",e=>{const p=e.composedPath();if(calMode&&!p.includes($("cal"))&&!p.some(n=>n.classList&&n.classList.contains("datebtn")))closeCal()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeCal()});
 
 // ---------- 熱門 ----------
 $("quick").innerHTML=QUICK.map(([n,codes,c])=>{
@@ -142,6 +230,7 @@ let mode=null;
 const dd=$("dd");
 function openMenu(m){
   if(mode===m){closeMenu();return}
+  if(calMode) closeCal();
   mode=m;
   $("sheetTitle").textContent=m==="dest"?`選擇目的地（可複選）`:"選擇出發機場";
   $("q").value=""; $("q").hidden=m!=="dest";
@@ -187,17 +276,18 @@ $("originBtn").onclick=()=>openMenu("origin");
 $("destBtn").onclick=()=>openMenu("dest");
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 document.addEventListener("click",e=>{const path=e.composedPath();if(mode&&!path.includes(dd)&&!path.some(n=>n.classList&&n.classList.contains("slot")))closeMenu()});
-["start","end","price","src_tp","src_gf"].forEach(id=>$(id).addEventListener("input",render));
+["price","src_tp","src_gf"].forEach(id=>$(id).addEventListener("input",render));
 
 // ---------- 帶入上次條件 / 網址參數 ----------
 (function init(){
   const qs=new URLSearchParams(location.search), last=store.get("last")||{};
-  const p=qs.has("origin")?{origin:qs.get("origin"),dest:qs.getAll("dest"),dep_wd:+qs.get("dep_wd"),ret_wd:+qs.get("ret_wd"),start:qs.get("start"),end:qs.get("end"),price:qs.get("price")}:last;
+  const p=qs.has("origin")?{origin:qs.get("origin"),dest:qs.getAll("dest"),dep_wd:+qs.get("dep_wd"),ret_wd:+qs.get("ret_wd"),ret_weeks:+(qs.get("ret_weeks")||0),start:qs.get("start"),end:qs.get("end"),price:qs.get("price")}:last;
   const today=new Date(), end=new Date(); end.setMonth(end.getMonth()+3);
   if(p.origin&&ORIGINS[p.origin]) S.origin=p.origin;
   if(p.dest&&p.dest.length) S.dest=new Set(p.dest.filter(d=>NAME[d]));
   if(p.dep_wd!=null&&!isNaN(p.dep_wd)) S.dep=+p.dep_wd;
   if(p.ret_wd!=null&&!isNaN(p.ret_wd)) S.ret=+p.ret_wd;
+  if(p.ret_weeks>=0&&p.ret_weeks<=3) S.weeks=+p.ret_weeks;
   $("start").value=p.start&&p.start>=iso(today)?p.start:iso(today);
   $("end").value=p.end&&p.end>=iso(today)?p.end:iso(end);
   $("price").value=p.price||7500;
@@ -212,7 +302,7 @@ $("go").onclick=async()=>{
   if(!S.dest.size){err.textContent="請先選擇目的地。";err.hidden=false;return}
   const fd=new FormData();
   fd.append("origin",S.origin); S.dest.forEach(d=>fd.append("dest",d));
-  fd.append("dep_wd",S.dep); fd.append("ret_wd",S.ret);
+  fd.append("dep_wd",S.dep); fd.append("ret_wd",S.ret); fd.append("ret_weeks",S.weeks);
   fd.append("start",$("start").value); fd.append("end",$("end").value); fd.append("price",$("price").value);
   if($("src_tp").checked) fd.append("src_tp","1"); if($("src_gf").checked) fd.append("src_gf","1");
   const w=window.open("about:blank","_blank");
@@ -221,7 +311,7 @@ $("go").onclick=async()=>{
   try{
     const r=await fetch("/api/search",{method:"POST",body:fd}); const j=await r.json();
     if(!j.ok) throw new Error(j.error||"搜尋沒有成功，請再試一次。");
-    store.set("last",{origin:S.origin,dest:[...S.dest],dep_wd:S.dep,ret_wd:S.ret,start:$("start").value,end:$("end").value,price:$("price").value,src_tp:$("src_tp").checked,src_gf:$("src_gf").checked});
+    store.set("last",{origin:S.origin,dest:[...S.dest],dep_wd:S.dep,ret_wd:S.ret,ret_weeks:S.weeks,start:$("start").value,end:$("end").value,price:$("price").value,src_tp:$("src_tp").checked,src_gf:$("src_gf").checked});
     if(w) w.location.href=j.url; else location.href=j.url;
   }catch(e){ if(w) w.close(); err.textContent=e.message; err.hidden=false; err.scrollIntoView({behavior:"smooth",block:"center"}); }
   finally{ $("go").disabled=false; $("go").textContent="搜尋直飛票"; }

@@ -44,11 +44,12 @@ WD = "一二三四五六日"
 
 # ---------- 參數 ----------
 class Query:
-    def __init__(self, origin, dests, dep_wd, ret_wd, price_limit, start, end, use_tp=True, use_gf=False):
+    def __init__(self, origin, dests, dep_wd, ret_wd, price_limit, start, end, use_tp=True, use_gf=False, ret_weeks=0):
         self.origin = origin
         self.dests = dests
         self.dep_wd = dep_wd
         self.ret_wd = ret_wd
+        self.ret_weeks = ret_weeks   # 回程再往後延幾週（0 = 同一趟最近的那天）
         self.price_limit = price_limit
         self.start = start
         self.end = end
@@ -68,6 +69,8 @@ class Query:
             raise ValueError("請至少選一個目的地")
         try:
             dep_wd, ret_wd = int(f.get("dep_wd")), int(f.get("ret_wd"))
+            ret_weeks = int(f.get("ret_weeks") or 0)
+            assert 0 <= ret_weeks <= 3
             assert 0 <= dep_wd <= 6 and 0 <= ret_wd <= 6
         except (TypeError, ValueError, AssertionError):
             raise ValueError("請選擇去程與回程星期")
@@ -90,13 +93,13 @@ class Query:
         use_gf = bool(f.get("src_gf"))
         if not (use_tp or use_gf):
             raise ValueError("請至少選一個資料來源")
-        q = cls(origin, dests, dep_wd, ret_wd, price, start, end, use_tp, use_gf)
+        q = cls(origin, dests, dep_wd, ret_wd, price, start, end, use_tp, use_gf, ret_weeks)
         if not q.trips():
             raise ValueError("這段期間內沒有符合星期條件的日期")
         return q
 
     def gap(self):
-        return (self.ret_wd - self.dep_wd) % 7 or 7
+        return ((self.ret_wd - self.dep_wd) % 7 or 7) + 7 * self.ret_weeks
 
     def trips(self):
         d = self.start + dt.timedelta(days=(self.dep_wd - self.start.weekday()) % 7)
@@ -110,7 +113,7 @@ class Query:
         return {
             "origin": self.origin, "origin_name": ORIGINS[self.origin],
             "dests": self.dests, "dep_wd": WD[self.dep_wd], "ret_wd": WD[self.ret_wd],
-            "nights": self.gap(), "price_limit": self.price_limit,
+            "nights": self.gap(), "ret_weeks": self.ret_weeks, "price_limit": self.price_limit,
             "start": self.start.isoformat(), "end": self.end.isoformat(),
             "trips": len(self.trips()), "use_tp": self.use_tp, "use_gf": self.use_gf,
         }
