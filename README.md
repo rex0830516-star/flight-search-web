@@ -4,7 +4,10 @@
 
 資料來源：
 - **Aviasales 快取**（Travelpayouts API）：快，約 10–40 秒
-- **Google Flights 即時查詢**（fast-flights）：慢，每次最多查 60 組「日期 × 機場」
+- **Google Flights 即時查詢**（fast-flights）：每次最多實際查 300 組「日期 × 機場」
+  - 先試查每條航線，沒有直飛的整條略過（記 24 小時）
+  - 優先查 Aviasales 沒資料的日期
+  - 6 小時內任何人查過的組合直接共用結果，不佔次數
 
 ## 部署到 Render（免費）
 
@@ -30,7 +33,8 @@ Instance Type 選 **Free**、Environment 加 `TP_TOKEN` 和 `PYTHON_VERSION=3.12
 | 名稱 | 預設 | 說明 |
 |---|---|---|
 | `TP_TOKEN` | （必填） | Travelpayouts API token；沒填就只能用 Google |
-| `GF_MAX_QUERIES` | 60 | 每次查詢最多查幾組 Google（調高會更慢、更容易被擋） |
+| `GF_MAX_QUERIES` | 300 | 每次查詢最多實際查幾組 Google（調高會更慢、更容易被擋） |
+| `GF_CACHE_HOURS` | 6 | Google 結果共用幾小時 |
 | `MAX_ACTIVE` | 3 | 全站同時執行的查詢數，其他人會排隊 |
 | `PER_IP_HOURLY` | 20 | 每個 IP 每小時最多查幾次 |
 

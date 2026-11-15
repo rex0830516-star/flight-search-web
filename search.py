@@ -15,7 +15,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 TP_TOKEN = os.environ.get("TP_TOKEN", "")
-GF_MAX_QUERIES = int(os.environ.get("GF_MAX_QUERIES", "60"))
+GF_MAX_QUERIES = int(os.environ.get("GF_MAX_QUERIES", "300"))
 TP_WORKERS = int(os.environ.get("TP_WORKERS", "6"))
 GF_WORKERS = int(os.environ.get("GF_WORKERS", "3"))
 
@@ -225,6 +225,14 @@ def tp_normalize(t, q, trip_set):
 
 
 # ---------- 來源 2：Google Flights ----------
+GF_CACHE_TTL = int(os.environ.get("GF_CACHE_HOURS", "6")) * 3600     # 同一組查詢結果共用多久
+ROUTE_TTL = 24 * 3600                                                # 「這條航線有沒有直飛」記多久
+PROBE_TRIPS = 2                                                      # 每條航線先試查幾趟
+_gf_cache = {}      # (origin, dest, dep, ret) -> (時間, [raw])
+_route_cache = {}   # (origin, dest, dep_wd, ret_wd) -> (時間, 有無直飛)
+_cache_lock = threading.Lock()
+
+
 def gf_query(origin, dep, ret, dest):
     from fast_flights import FlightData, Passengers, get_flights  # noqa: WPS433
     result = get_flights(
@@ -235,38 +243,83 @@ def gf_query(origin, dep, ret, dest):
     return list(getattr(result, "flights", []) or [])
 
 
-def gf_tasks(q):
-    tasks = [(d, r, dest) for d, r in q.trips() for dest in q.dests]
-    return tasks[:GF_MAX_QUERIES], len(tasks)
-
-
-def gf_normalize(f, q, dep, ret, dest, fx):
-    if getattr(f, "stops", 0) not in (0, "0", None):
-        return None
-    twd = price_to_twd(getattr(f, "price", ""), fx)
-    if twd is None or twd >= q.price_limit:
-        return None
-    text = urllib.parse.quote(f"Flights to {dest} from {q.origin} on {dep} through {ret} nonstop")
-    return {
-        "source": "google", "dest": dest, "price": round(twd),
-        "dep": dep.isoformat(), "dep_time": parse_clock(getattr(f, "departure", "")),
-        "ret": ret.isoformat(), "ret_time": "",
-        "airline": getattr(f, "name", "") or "", "flight": getattr(f, "name", "") or "",
-        "link": f"https://www.google.com/travel/flights?q={text}&curr=TWD&hl=zh-TW",
-    }
-
-
 def is_no_result(err):
     s = str(err).lower()
     return any(h in s for h in ("no flights", "no result", "not found", "list index out of range", "nonetype"))
 
 
+def gf_cached(origin, dep, ret, dest):
+    with _cache_lock:
+        hit = _gf_cache.get((origin, dest, dep, ret))
+        if hit and time.time() - hit[0] < GF_CACHE_TTL:
+            return hit[1]
+    return None
+
+
+def gf_fetch(origin, dep, ret, dest, query_fn, fx):
+    """實際查 Google，回傳直飛航班的 raw 清單（不分價格），並存入共用快取。失敗會丟例外。"""
+    raws = None
+    for attempt in range(2):
+        try:
+            raws = []
+            for f in query_fn(origin, dep, ret, dest):
+                if getattr(f, "stops", 0) not in (0, "0", None):
+                    continue
+                twd = price_to_twd(getattr(f, "price", ""), fx)
+                if twd is None:
+                    continue
+                raws.append({"twd": round(twd), "name": getattr(f, "name", "") or "",
+                             "dep_time": parse_clock(getattr(f, "departure", ""))})
+            break
+        except Exception as e:  # noqa: BLE001
+            if is_no_result(e):
+                raws = []
+                break
+            raws = None
+            if attempt == 0:
+                time.sleep(3)
+    if raws is None:
+        raise RuntimeError("google failed")
+    with _cache_lock:
+        _gf_cache[(origin, dest, dep, ret)] = (time.time(), raws)
+        if len(_gf_cache) > 50000:   # 簡單防爆：清掉過期的
+            now = time.time()
+            for k in [k for k, v in _gf_cache.items() if now - v[0] > GF_CACHE_TTL]:
+                _gf_cache.pop(k, None)
+    return raws
+
+
+def gf_items(raws, q, dep, ret, dest):
+    text = urllib.parse.quote(f"Flights to {dest} from {q.origin} on {dep} through {ret} nonstop")
+    link = f"https://www.google.com/travel/flights?q={text}&curr=TWD&hl=zh-TW"
+    return [{
+        "source": "google", "dest": dest, "price": r["twd"],
+        "dep": dep.isoformat(), "dep_time": r["dep_time"], "ret": ret.isoformat(), "ret_time": "",
+        "airline": r["name"], "flight": r["name"], "link": link,
+    } for r in raws if r["twd"] < q.price_limit]
+
+
+def route_known(q, dest):
+    with _cache_lock:
+        hit = _route_cache.get((q.origin, dest, q.dep_wd, q.ret_wd))
+    if hit and time.time() - hit[0] < ROUTE_TTL:
+        return hit[1]
+    return None
+
+
+def route_set(q, dest, alive):
+    with _cache_lock:
+        _route_cache[(q.origin, dest, q.dep_wd, q.ret_wd)] = (time.time(), alive)
+
+
 # ---------- 執行 ----------
 def run_search(q, job, tp_fetch_fn=tp_fetch, gf_query_fn=gf_query):
     """job 是 dict，會即時更新 progress / results / notes，給網頁輪詢。"""
-    trip_set = set(q.trips())
+    trips = q.trips()
+    trip_set = set(trips)
     best = {}
     lock = threading.Lock()
+    tp_alive, tp_seen = set(), set()     # Aviasales 看到有直飛的目的地 / (目的地, 去程日)
 
     def add(item):
         if not item:
@@ -277,32 +330,32 @@ def run_search(q, job, tp_fetch_fn=tp_fetch, gf_query_fn=gf_query):
                 best[k] = item
                 job["results"] = sorted(best.values(), key=lambda x: x["price"])
 
+    def tick(n=1):
+        with lock:
+            job["done"] += n
+
     tp_list = tp_tasks(q) if q.use_tp else []
-    gf_list, gf_total = gf_tasks(q) if q.use_gf else ([], 0)
-    job["total"] = len(tp_list) + len(gf_list)
-    job["done"] = 0
-    if q.use_gf and gf_total > len(gf_list):
-        last = gf_list[-1][0] if gf_list else q.start
-        job["notes"].append(f"Google Flights 每次最多查 {GF_MAX_QUERIES} 次，只查到 {last} 出發的行程"
-                            f"（共需 {gf_total} 次）。想查更遠的日期，請縮短期間或減少目的地。")
     if q.use_tp and not TP_TOKEN:
         job["notes"].append("伺服器沒有設定 Aviasales token，已略過 Aviasales。")
-        job["total"] -= len(tp_list)
         tp_list = []
+    gf_est = min(len(trips) * len(q.dests), GF_MAX_QUERIES) if q.use_gf else 0
+    job["total"] = len(tp_list) + gf_est
+    job["done"] = 0
 
-    def tick():
-        with lock:
-            job["done"] += 1
-
-    # Aviasales
-    tp_err = 0
+    # ---- Aviasales ----
     if tp_list:
         job["stage"] = "查詢 Aviasales 快取"
+        tp_err = 0
         with ThreadPoolExecutor(TP_WORKERS) as ex:
-            futs = {ex.submit(tp_fetch_fn, q.origin, p[0], p[1], dest): (p, dest) for p, dest in tp_list}
+            futs = [ex.submit(tp_fetch_fn, q.origin, p[0], p[1], dest) for p, dest in tp_list]
             for fu in as_completed(futs):
                 try:
                     for t in fu.result():
+                        d = t.get("destination_airport") or t.get("destination")
+                        if d in q.dests and not t.get("transfers") and not t.get("return_transfers") \
+                                and (not t.get("origin_airport") or t["origin_airport"] == q.origin):
+                            tp_alive.add(d)
+                            tp_seen.add((d, (t.get("departure_at") or "")[:10]))
                         add(tp_normalize(t, q, trip_set))
                 except Exception:  # noqa: BLE001
                     tp_err += 1
@@ -310,36 +363,97 @@ def run_search(q, job, tp_fetch_fn=tp_fetch, gf_query_fn=gf_query):
         if tp_err:
             job["notes"].append(f"Aviasales 有 {tp_err} 次查詢失敗，結果可能不完整。")
 
-    # Google Flights
-    if gf_list:
-        job["stage"] = "查詢 Google Flights（較慢）"
-        fx = load_fx()
-        gf_err = 0
+    if not q.use_gf:
+        return finish(job, best)
 
-        def one(task):
-            dep, ret, dest = task
-            for attempt in range(2):
-                try:
-                    return [gf_normalize(f, q, dep, ret, dest, fx) for f in gf_query_fn(q.origin, dep, ret, dest)]
-                except Exception as e:  # noqa: BLE001
-                    if is_no_result(e):
-                        return []
-                    if attempt == 0:
-                        time.sleep(3)
-            raise RuntimeError("google failed")
+    # ---- Google Flights ----
+    fx = load_fx()
+    budget = [GF_MAX_QUERIES]
+    stats = {"net": 0, "cache": 0, "err": 0}
+
+    def run_tasks(tasks):
+        """先用快取，再用剩餘額度實際查詢；回傳 {(dep, dest): raws or None}。"""
+        out, todo = {}, []
+        for dep, ret, dest in tasks:
+            raws = gf_cached(q.origin, dep, ret, dest)
+            if raws is not None:
+                out[(dep, dest)] = raws
+                stats["cache"] += 1
+                for it in gf_items(raws, q, dep, ret, dest):
+                    add(it)
+            else:
+                todo.append((dep, ret, dest))
+        todo, skipped = todo[:budget[0]], todo[budget[0]:]
+        budget[0] -= len(todo)
+
+        def one(t):
+            dep, ret, dest = t
+            return t, gf_fetch(q.origin, dep, ret, dest, gf_query_fn, fx)
 
         with ThreadPoolExecutor(GF_WORKERS) as ex:
-            futs = [ex.submit(one, t) for t in gf_list]
+            futs = [ex.submit(one, t) for t in todo]
             for fu in as_completed(futs):
                 try:
-                    for item in fu.result():
-                        add(item)
+                    (dep, ret, dest), raws = fu.result()
+                    out[(dep, dest)] = raws
+                    for it in gf_items(raws, q, dep, ret, dest):
+                        add(it)
                 except Exception:  # noqa: BLE001
-                    gf_err += 1
+                    stats["err"] += 1
+                stats["net"] += 1
                 tick()
-        if gf_err:
-            job["notes"].append(f"Google Flights 有 {gf_err} 次查詢失敗（可能被暫時限速），結果可能不完整。")
+        return out, skipped
 
+    # 1) 篩航線：Aviasales 有看到直飛、或 24 小時內確認過的，就不用試查
+    job["stage"] = "確認哪些航線有直飛"
+    alive, dead, unknown = [], [], []
+    for dest in q.dests:
+        known = route_known(q, dest)
+        if dest in tp_alive or known is True:
+            alive.append(dest)
+        elif known is False:
+            dead.append(dest)
+        else:
+            unknown.append(dest)
+    probe_tasks = [(d, r, dest) for dest in unknown for d, r in trips[:PROBE_TRIPS]]
+    probe_out, _ = run_tasks(probe_tasks)
+    for dest in unknown:
+        res = [probe_out.get((d, dest)) for d, _ in trips[:PROBE_TRIPS]]
+        if any(res):                       # 有任何直飛航班
+            alive.append(dest)
+            route_set(q, dest, True)
+        elif all(r == [] for r in res):    # 每趟都確定沒有直飛
+            dead.append(dest)
+            route_set(q, dest, False)
+        else:                              # 查詢失敗，保守視為可能有
+            alive.append(dest)
+
+    # 2) 正式查詢：Aviasales 沒資料的日期優先，再依日期由近到遠
+    probed = {(d, dest) for d, _r, dest in probe_tasks}
+    main = [(d, r, dest) for d, r in trips for dest in alive if (d, dest) not in probed]
+    main.sort(key=lambda t: ((t[2], t[0].isoformat()) in tp_seen, t[0]))
+    uncached = sum(1 for d, r, dest in main if gf_cached(q.origin, d, r, dest) is None)
+    job["total"] = len(tp_list) + stats["net"] + min(uncached, budget[0])
+    job["stage"] = "查詢 Google Flights（較慢）"
+    _, skipped = run_tasks(main)
+
+    # 說明
+    if dead:
+        job["notes"].append("這些目的地在你選的星期沒有直飛，已略過："
+                            + "、".join(f"{AIRPORT_NAME.get(d, d)}" for d in dead))
+    if stats["cache"]:
+        job["notes"].append(f"Google 有 {stats['cache']} 組直接使用 {GF_CACHE_TTL // 3600} 小時內其他人查過的結果。")
+    if skipped:
+        lo, hi = min(t[0] for t in skipped), max(t[0] for t in skipped)
+        job["notes"].append(f"Google 已達單次上限 {GF_MAX_QUERIES} 次，還有 {len(skipped)} 組沒查（{lo} ～ {hi} 之間的部分日期，"
+                            f"已優先查 Aviasales 沒有資料的日期）。再按一次查詢會接著查剩下的，查過的會直接從快取帶出。")
+    if stats["err"]:
+        job["notes"].append(f"Google 有 {stats['err']} 次查詢失敗（可能被暫時限速），結果可能不完整。")
+    return finish(job, best)
+
+
+def finish(job, best):
     job["results"] = sorted(best.values(), key=lambda x: x["price"])
+    job["done"] = job["total"] = max(job["total"], job["done"])
     job["stage"] = "完成"
     job["status"] = "done"

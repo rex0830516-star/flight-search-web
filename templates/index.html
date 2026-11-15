@@ -50,7 +50,7 @@
       <label class="chk"><input type="checkbox" name="src_tp" id="src_tp" value="1" {% if tp_enabled %}checked{% else %}disabled{% endif %}>
         <span>Aviasales 快取（快，約 10–40 秒）<small>別人最近搜尋過的價格，涵蓋範圍廣但可能不完整{% if not tp_enabled %}（伺服器尚未設定，暫不可用）{% endif %}</small></span></label>
       <label class="chk"><input type="checkbox" name="src_gf" id="src_gf" value="1" {% if not tp_enabled %}checked{% endif %}>
-        <span>Google Flights 即時查詢（慢）<small>每次最多查 {{gf_max}} 組「日期 × 機場」，期間短、機場少時最準</small></span></label>
+        <span>Google Flights 即時查詢（慢）<small>每次最多實際查 {{gf_max}} 組「日期 × 機場」；沒有直飛的航線會自動略過，幾小時內別人查過的組合直接共用結果</small></span></label>
       <div class="note" id="estimate"></div>
     </section>
 
