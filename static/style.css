@@ -176,9 +176,3 @@ input[type=date].input{-webkit-appearance:none;appearance:none;min-height:46px}
 .olist button[aria-selected=true]{font-weight:700}
 .olist .tick{margin-left:auto;color:var(--t1);font-weight:700}
 [hidden]{display:none!important}
-
-/* ---------- hero 插圖 ---------- */
-.hero{padding-bottom:64px}
-.hero::after{height:56px}
-.hero-art{display:block;width:100%;max-width:520px;height:auto;margin:10px auto 0}
-.pass{margin-top:-46px}
