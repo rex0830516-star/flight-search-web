@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直航特價機票查詢</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>直航特價機票查詢 ✈️</h1>
+    <div class="meta">選好機場、星期幾出發回來和預算，按查詢就會在新分頁列出所有低於預算的直航來回票。</div>
+  </header>
+
+  <form id="f" onsubmit="return false">
+    <section class="panel">
+      <h2>航線</h2>
+      <label class="f">出發機場</label>
+      <select name="origin" id="origin">
+        {% for k, v in origins.items() %}<option value="{{k}}">{{v}} {{k}}</option>{% endfor %}
+      </select>
+      <div id="dests">
+        {% for c, (cname, m) in airports.items() %}
+        <div class="grp"><b>{{cname}}</b><span><a data-all="{{c}}">全選</a><a data-none="{{c}}">全不選</a></span></div>
+        <div class="chips">
+          {% for k, v in m.items() %}<label data-k="{{k}}" data-c="{{c}}"><input type="checkbox" name="dest" value="{{k}}">{{v}} {{k}}</label>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>日期與預算</h2>
+      <div class="two">
+        <div><label class="f">去程：每週</label><select name="dep_wd" id="dep_wd"></select></div>
+        <div><label class="f">回程：同趟的</label><select name="ret_wd" id="ret_wd"></select></div>
+      </div>
+      <div class="small" id="stay"></div>
+      <div class="two">
+        <div><label class="f">查詢期間：從</label><input type="date" name="start" id="start"></div>
+        <div><label class="f">到（最後一趟去程）</label><input type="date" name="end" id="end"></div>
+      </div>
+      <label class="f">來回價格上限（TWD）</label>
+      <input type="number" name="price" id="price" min="500" step="100" inputmode="numeric">
+    </section>
+
+    <section class="panel">
+      <h2>資料來源</h2>
+      <label class="chk"><input type="checkbox" name="src_tp" id="src_tp" value="1" {% if tp_enabled %}checked{% else %}disabled{% endif %}>
+        <span>Aviasales 快取（快，約 10–40 秒）<small>別人最近搜尋過的價格，涵蓋範圍廣但可能不完整{% if not tp_enabled %}（伺服器尚未設定，暫不可用）{% endif %}</small></span></label>
+      <label class="chk"><input type="checkbox" name="src_gf" id="src_gf" value="1" {% if not tp_enabled %}checked{% endif %}>
+        <span>Google Flights 即時查詢（慢）<small>每次最多查 {{gf_max}} 組「日期 × 機場」，期間短、機場少時最準</small></span></label>
+      <div class="note" id="estimate"></div>
+    </section>
+
+    <div class="note err" id="err" hidden></div>
+    <button class="main-btn" id="go">查詢（開新分頁顯示結果）</button>
+  </form>
+</div>
+
+<script>
+const WD=["週一","週二","週三","週四","週五","週六","週日"], GF_MAX={{gf_max}};
+const $=id=>document.getElementById(id);
+const store={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+$("dep_wd").innerHTML=$("ret_wd").innerHTML=WD.map((w,i)=>`<option value="${i}">${w}</option>`).join("");
+
+const labels=[...document.querySelectorAll("#dests label")];
+function setChip(l,on){l.querySelector("input").checked=on;l.classList.toggle("on",on);}
+labels.forEach(l=>l.onclick=e=>{e.preventDefault();setChip(l,!l.querySelector("input").checked);estimate();});
+document.querySelectorAll("#dests a").forEach(a=>a.onclick=()=>{const c=a.dataset.all||a.dataset.none;labels.filter(l=>l.dataset.c===c).forEach(l=>setChip(l,!!a.dataset.all));estimate();});
+
+function iso(d){return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function fill(p){
+  const today=new Date(), end=new Date(); end.setMonth(end.getMonth()+3);
+  $("origin").value=p.origin||"KHH";
+  $("dep_wd").value=p.dep_wd??4; $("ret_wd").value=p.ret_wd??6;
+  $("start").value=p.start&&p.start>=iso(today)?p.start:iso(today);
+  $("end").value=p.end&&p.end>=iso(today)?p.end:iso(end);
+  $("price").value=p.price||7500;
+  const ds=new Set(p.dest||["NRT","HND","KIX","FUK","OKA","NGO","ICN","PUS"]);
+  labels.forEach(l=>setChip(l,ds.has(l.dataset.k)));
+  if(p.src_gf!==undefined && !$("src_gf").disabled) $("src_gf").checked=!!p.src_gf;
+  if(p.src_tp!==undefined && !$("src_tp").disabled) $("src_tp").checked=!!p.src_tp;
+}
+// 帶入：網址參數（從結果頁「修改條件」回來）> 上次使用 > 預設
+const qs=new URLSearchParams(location.search);
+fill(qs.has("origin")?{origin:qs.get("origin"),dest:qs.getAll("dest"),dep_wd:qs.get("dep_wd"),ret_wd:qs.get("ret_wd"),start:qs.get("start"),end:qs.get("end"),price:qs.get("price")}:(store.get("last")||{}));
+
+function form(){
+  return {origin:$("origin").value,dest:labels.filter(l=>l.querySelector("input").checked).map(l=>l.dataset.k),
+    dep_wd:+$("dep_wd").value,ret_wd:+$("ret_wd").value,start:$("start").value,end:$("end").value,
+    price:+$("price").value,src_tp:$("src_tp").checked,src_gf:$("src_gf").checked};
+}
+function tripCount(p){
+  const s=new Date(p.start+"T00:00:00"), e=new Date(p.end+"T00:00:00"); if(isNaN(s)||isNaN(e)||e<s) return 0;
+  const d=new Date(s); d.setDate(d.getDate()+((p.dep_wd-((d.getDay()+6)%7))+7)%7);
+  return d>e?0:Math.floor((e-d)/864e5/7)+1;
+}
+function estimate(){
+  const p=form(), gap=((p.ret_wd-p.dep_wd)%7+7)%7||7;
+  $("stay").textContent=`${WD[p.dep_wd]}出發、${WD[p.ret_wd]}回來，共 ${gap} 晚`;
+  const n=tripCount(p), el=$("estimate");
+  if(!p.dest.length){el.className="note err";el.textContent="請至少選一個目的地";return}
+  if(!n){el.className="note err";el.textContent="這段期間沒有符合的出發日";return}
+  const gfNeed=n*p.dest.length, gfDo=Math.min(gfNeed,GF_MAX);
+  let t=`共 ${n} 趟（${p.dest.length} 個目的地）。`;
+  if(p.src_gf){
+    t+=` Google 需查 ${gfNeed} 次`;
+    if(gfNeed>GF_MAX){el.className="note warn";t+=`，超過上限 ${GF_MAX} 次，只會查最近的 ${Math.floor(GF_MAX/p.dest.length)} 趟`;}
+    else el.className="note";
+    t+=`，約 ${Math.max(1,Math.round(gfDo*2/3/60))} 分鐘。`;
+  } else el.className="note";
+  el.textContent=t;
+}
+["origin","dep_wd","ret_wd","start","end","price","src_tp","src_gf"].forEach(id=>$(id).addEventListener("input",estimate));
+estimate();
+
+$("go").onclick=async()=>{
+  const err=$("err"); err.hidden=true;
+  const p=form();
+  // 先同步開新分頁（避免手機瀏覽器擋彈出視窗），拿到結果網址後再導過去
+  const w=window.open("about:blank","_blank");
+  if(w) w.document.write('<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:24px">查詢建立中…</p>');
+  $("go").disabled=true;
+  try{
+    const res=await fetch("/api/search",{method:"POST",body:new FormData($("f"))});
+    const j=await res.json();
+    if(!j.ok) throw new Error(j.error||"查詢失敗");
+    store.set("last",p);
+    if(w) w.location.href=j.url; else location.href=j.url;
+  }catch(e){
+    if(w) w.close();
+    err.textContent=e.message; err.hidden=false; err.scrollIntoView({behavior:"smooth"});
+  }finally{ $("go").disabled=false; }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>查詢結果 · 直航特價機票</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="title">查詢中…</h1>
+    <div class="meta" id="meta"></div>
+    <div class="progress"><div id="pbar"></div></div>
+    <div class="meta" id="stage"></div>
+  </header>
+  <div class="actions">
+    <a class="ghost" id="edit" href="/">← 修改條件</a>
+    <button class="ghost" id="share">複製結果連結</button>
+  </div>
+  <div id="notes"></div>
+  <div class="bar" id="filters"></div>
+  <div id="list"></div>
+</div>
+
+<script>
+const JID={{ jid|tojson }}, NAMES={{ names|tojson }}, COUNTRY={{ countries|tojson }};
+const CN={JP:"日本",KR:"韓國",CN:"中國"}, WD=["週一","週二","週三","週四","週五","週六","週日"];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const wd=d=>WD[(new Date(d+"T00:00:00").getDay()+6)%7];
+let job=null, filterC="", sortBy="price", timer=null;
+
+function header(){
+  const q=job.query;
+  $("title").textContent=`${q.origin_name} ${q.origin} 出發 · 週${q.dep_wd}去週${q.ret_wd}回`;
+  $("meta").textContent=`${q.dests.length} 個目的地・${q.start} ～ ${q.end}（${q.trips} 趟，${q.nights} 晚）・來回 < ${q.price_limit.toLocaleString()} TWD`;
+  const pct=job.total?Math.round(job.done/job.total*100):(job.status==="done"?100:0);
+  $("pbar").style.width=(job.status==="done"?100:pct)+"%";
+  $("stage").textContent = job.status==="done"
+    ? `✅ 查詢完成，共找到 ${job.results.length} 筆`
+    : job.status==="error" ? "❌ 查詢失敗"
+    : `${job.stage}… ${job.done}/${job.total}（找到 ${job.results.length} 筆，結果會即時增加）`;
+  $("notes").innerHTML=job.notes.map(n=>`<div class="note warn">${esc(n)}</div>`).join("");
+  const p=new URLSearchParams({origin:q.origin,dep_wd:"一二三四五六日".indexOf(q.dep_wd),ret_wd:"一二三四五六日".indexOf(q.ret_wd),start:q.start,end:q.end,price:q.price_limit});
+  q.dests.forEach(d=>p.append("dest",d));
+  $("edit").href="/?"+p.toString();
+}
+function filters(){
+  const cs=[...new Set(job.results.map(x=>COUNTRY[x.dest]).filter(Boolean))];
+  $("filters").innerHTML=[`<button class="pill ${filterC===""?"on":""}" data-c="">全部</button>`]
+    .concat(cs.map(c=>`<button class="pill ${filterC===c?"on":""}" data-c="${c}">${CN[c]||c}</button>`))
+    .concat([`<select class="pill" id="sort"><option value="price">價格低→高</option><option value="date">日期近→遠</option><option value="dest">依目的地</option></select>`]).join("");
+  $("filters").querySelectorAll("button").forEach(b=>b.onclick=()=>{filterC=b.dataset.c;filters();list();});
+  $("sort").value=sortBy; $("sort").onchange=e=>{sortBy=e.target.value;list();};
+}
+function list(){
+  let rows=job.results.filter(x=>!filterC||COUNTRY[x.dest]===filterC);
+  const cmp={price:(a,b)=>a.price-b.price,date:(a,b)=>a.dep.localeCompare(b.dep)||a.price-b.price,dest:(a,b)=>a.dest.localeCompare(b.dest)||a.price-b.price}[sortBy];
+  rows.sort(cmp);
+  if(!rows.length){$("list").innerHTML=`<div class="empty">${job.status==="done"?"沒有找到低於預算的直航來回票<br><small>可以試著提高預算、增加目的地或拉長期間</small>":"查詢中，找到的票會出現在這裡…"}</div>`;return}
+  $("list").innerHTML=rows.map(x=>`
+    <a class="card" href="${esc(x.link)}" target="_blank" rel="noopener">
+      <div class="top"><span class="route">${esc(job.query.origin)} ⇄ ${esc(x.dest)}<span class="tag">${esc(NAMES[x.dest]||x.dest)}</span></span>
+      <span class="price">${x.price.toLocaleString()}</span></div>
+      <div class="row">去 ${x.dep}（${wd(x.dep)}）${x.dep_time?" "+esc(x.dep_time):""}${x.flight?" · "+esc(x.flight):""}</div>
+      <div class="row">回 ${x.ret}（${wd(x.ret)}）${x.ret_time?" "+esc(x.ret_time):""}<span class="tag">${x.source==="google"?"Google Flights":"Aviasales"}</span></div>
+    </a>`).join("");
+}
+async function poll(){
+  try{
+    const r=await fetch(`/api/job/${JID}`,{cache:"no-store"});
+    if(r.status===404){$("title").textContent="找不到這筆查詢";$("stage").textContent="結果只保留 2 小時，請重新查詢。";$("pbar").style.width="0";return}
+    job=await r.json(); header(); filters(); list();
+    if(job.status==="done"||job.status==="error") return;
+  }catch(e){}
+  timer=setTimeout(poll,1500);
+}
+$("share").onclick=async()=>{
+  try{ if(navigator.share){await navigator.share({title:document.title,url:location.href});return}
+    await navigator.clipboard.writeText(location.href); $("share").textContent="已複製 ✓"; }catch(e){}
+};
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+flask>=3,<4
+gunicorn>=22
+fast-flights>=2,<3
+primp<0.11
