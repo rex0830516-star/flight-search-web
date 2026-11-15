@@ -2,84 +2,154 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>查詢結果 · 直航特價機票</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#13233F">
+<title>搜尋結果 · 週末直飛</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div class="topbar"><div class="topbar-in">
+  <a class="back" id="edit" href="/">修改搜尋</a>
+  <div class="sum"><span class="codes" id="codes">搜尋中</span><span class="desc" id="desc"></span></div>
+  <div class="prog"><div id="pbar"></div></div>
+  <div class="stage" id="stage" aria-live="polite"></div>
+</div></div>
+
 <div class="wrap">
-  <header>
-    <h1 id="title">查詢中…</h1>
-    <div class="meta" id="meta"></div>
-    <div class="progress"><div id="pbar"></div></div>
-    <div class="meta" id="stage"></div>
-  </header>
-  <div class="actions">
-    <a class="ghost" id="edit" href="/">← 修改條件</a>
-    <button class="ghost" id="share">複製結果連結</button>
+  <div class="notes" id="notes"></div>
+  <div class="pills" id="pills" role="group" aria-label="依目的地篩選"></div>
+
+  <section class="cal" aria-label="價格日曆">
+    <div class="months" id="months" role="group" aria-label="月份"></div>
+    <div class="grid" id="grid"></div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <div class="listhead">
+    <h2 id="listTitle">所有票價</h2>
+    <select id="sort" aria-label="排序"><option value="price">價格低到高</option><option value="date">日期近到遠</option></select>
   </div>
-  <div id="notes"></div>
-  <div class="bar" id="filters"></div>
   <div id="list"></div>
+  <p style="text-align:center;margin-top:18px"><button class="pill" id="share" type="button">分享這個結果</button></p>
 </div>
 
 <script>
 const JID={{ jid|tojson }}, NAMES={{ names|tojson }}, COUNTRY={{ countries|tojson }};
-const CN={JP:"日本",KR:"韓國",CN:"中國"}, WD=["週一","週二","週三","週四","週五","週六","週日"];
+const WD=["一","二","三","四","五","六","日"], CN={JP:"日本",KR:"韓國",CN:"中國"};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const wd=d=>WD[(new Date(d+"T00:00:00").getDay()+6)%7];
-let job=null, filterC="", sortBy="price", timer=null;
+const D=s=>new Date(s+"T00:00:00");
+const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const wdOf=s=>WD[(D(s).getDay()+6)%7];
+const md=s=>`${+s.slice(5,7)}/${+s.slice(8,10)}`;
+let job=null, dest="", month=null, selDate=null, sortBy="price", userPickedMonth=false;
 
+function rows(){ return job.results.filter(r=>!dest||r.dest===dest||(dest.length===2&&COUNTRY[r.dest]===dest)); }
+
+// ---------- 頂部摘要 ----------
 function header(){
   const q=job.query;
-  $("title").textContent=`${q.origin_name} ${q.origin} 出發 · 週${q.dep_wd}去週${q.ret_wd}回`;
-  $("meta").textContent=`${q.dests.length} 個目的地・${q.start} ～ ${q.end}（${q.trips} 趟，${q.nights} 晚）・來回 < ${q.price_limit.toLocaleString()} TWD`;
-  const pct=job.total?Math.round(job.done/job.total*100):(job.status==="done"?100:0);
-  $("pbar").style.width=(job.status==="done"?100:pct)+"%";
-  $("stage").textContent = job.status==="done"
-    ? `✅ 查詢完成，共找到 ${job.results.length} 筆`
-    : job.status==="error" ? "❌ 查詢失敗"
-    : `${job.stage}… ${job.done}/${job.total}（找到 ${job.results.length} 筆，結果會即時增加）`;
+  $("codes").textContent=`${q.origin} ⇄ ${q.dests.length===1?q.dests[0]:q.dests.length+" 個機場"}`;
+  $("desc").textContent=`週${q.dep_wd}去、週${q.ret_wd}回（${q.nights} 晚），NT$${q.price_limit.toLocaleString()} 以內`;
+  document.title=`${q.origin} 直飛特價 · ${job.results.length} 筆`;
+  const done=job.status==="done"||job.status==="error";
+  $("pbar").style.width=(done?100:job.total?Math.round(job.done/job.total*100):3)+"%";
+  $("stage").textContent=job.status==="done"?`搜尋完成，找到 ${job.results.length} 個符合預算的日期與目的地`
+    :job.status==="error"?"搜尋沒有完成，請回上一頁再試一次"
+    :`${job.stage}，${job.done}/${job.total}，已找到 ${job.results.length} 筆`;
   $("notes").innerHTML=job.notes.map(n=>`<div class="note warn">${esc(n)}</div>`).join("");
-  const p=new URLSearchParams({origin:q.origin,dep_wd:"一二三四五六日".indexOf(q.dep_wd),ret_wd:"一二三四五六日".indexOf(q.ret_wd),start:q.start,end:q.end,price:q.price_limit});
-  q.dests.forEach(d=>p.append("dest",d));
-  $("edit").href="/?"+p.toString();
+  const p=new URLSearchParams({origin:q.origin,dep_wd:WD.indexOf(q.dep_wd),ret_wd:WD.indexOf(q.ret_wd),start:q.start,end:q.end,price:q.price_limit});
+  q.dests.forEach(d=>p.append("dest",d)); $("edit").href="/?"+p;
 }
-function filters(){
-  const cs=[...new Set(job.results.map(x=>COUNTRY[x.dest]).filter(Boolean))];
-  $("filters").innerHTML=[`<button class="pill ${filterC===""?"on":""}" data-c="">全部</button>`]
-    .concat(cs.map(c=>`<button class="pill ${filterC===c?"on":""}" data-c="${c}">${CN[c]||c}</button>`))
-    .concat([`<select class="pill" id="sort"><option value="price">價格低→高</option><option value="date">日期近→遠</option><option value="dest">依目的地</option></select>`]).join("");
-  $("filters").querySelectorAll("button").forEach(b=>b.onclick=()=>{filterC=b.dataset.c;filters();list();});
-  $("sort").value=sortBy; $("sort").onchange=e=>{sortBy=e.target.value;list();};
+
+// ---------- 目的地篩選 ----------
+function pills(){
+  const cnt={}; job.results.forEach(r=>cnt[r.dest]=(cnt[r.dest]||0)+1);
+  const ds=Object.keys(cnt).sort((a,b)=>Math.min(...job.results.filter(r=>r.dest===a).map(r=>r.price))-Math.min(...job.results.filter(r=>r.dest===b).map(r=>r.price)));
+  const cs=[...new Set(ds.map(d=>COUNTRY[d]))];
+  const btn=(v,label)=>`<button class="pill" type="button" data-v="${v}" aria-pressed="${dest===v}">${label}</button>`;
+  $("pills").innerHTML=[btn("","全部")].concat(cs.length>1?cs.map(c=>btn(c,CN[c])):[]).concat(ds.map(d=>btn(d,`${NAMES[d]||d}`))).join("");
 }
+$("pills").onclick=e=>{const b=e.target.closest("button");if(!b)return;dest=b.dataset.v;selDate=null;draw();};
+
+// ---------- 價格日曆 ----------
+function monthsList(){
+  const q=job.query, out=[]; const s=D(q.start), e=D(q.end); e.setDate(e.getDate()+7);
+  for(let d=new Date(s.getFullYear(),s.getMonth(),1); d<=e; d.setMonth(d.getMonth()+1)) out.push(iso(d).slice(0,7));
+  return out;
+}
+function cheapestByDate(){
+  const m={}; rows().forEach(r=>{if(!m[r.dep]||r.price<m[r.dep].price) m[r.dep]=r;}); return m;
+}
+function calendar(){
+  const q=job.query, best=cheapestByDate(), ms=monthsList();
+  const prices=Object.values(best).map(r=>r.price).sort((a,b)=>a-b);
+  const lo=prices[0];
+  if(!month||!ms.includes(month)) month=ms[0];
+  // 沒指定月份時，自動跳到有最便宜票的月份
+  if(!userPickedMonth&&lo!=null){ const m=Object.values(best).find(r=>r.price===lo).dep.slice(0,7); if(ms.includes(m)) month=m; }
+  const minBy={}; Object.values(best).forEach(r=>{const k=r.dep.slice(0,7);minBy[k]=Math.min(minBy[k]??1e9,r.price)});
+  $("months").innerHTML=ms.map(m=>`<button type="button" data-m="${m}" aria-pressed="${m===month}">${+m.slice(5)}月<em>${minBy[m]?minBy[m].toLocaleString():"—"}</em></button>`).join("");
+  $("months").querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"center"});
+
+  const qi=p=>{ if(p===lo) return "best"; const i=prices.findIndex(x=>x>=p)/Math.max(1,prices.length-1); return i<.25?"q1":i<.5?"q2":i<.75?"q3":"q4"; };
+  const first=D(month+"-01"), lead=(first.getDay()+6)%7, days=new Date(first.getFullYear(),first.getMonth()+1,0).getDate();
+  const gap=q.nights, depWd=WD.indexOf(q.dep_wd), done=job.status==="done";
+  const tripDeps=new Set(); for(let d=D(q.start); d<=D(q.end); d.setDate(d.getDate()+1)) if((d.getDay()+6)%7===depWd) tripDeps.add(iso(d));
+  let html=WD.map(w=>`<div class="h">${w}</div>`).join("")+`<div class="day out"></div>`.repeat(lead);
+  for(let i=1;i<=days;i++){
+    const ds=`${month}-${String(i).padStart(2,"0")}`;
+    // 是否落在某趟行程的停留期間
+    let stay=false, ret=false;
+    for(let k=1;k<=gap;k++){ const dd=D(ds); dd.setDate(dd.getDate()-k); if(tripDeps.has(iso(dd))){ k===gap?ret=true:stay=true; } }
+    if(tripDeps.has(ds)){
+      const r=best[ds];
+      const cls=["day","dep",r?qi(r.price):"none",selDate===ds?"sel":""].join(" ");
+      html+=`<button type="button" class="${cls}" data-d="${ds}" aria-label="${md(ds)} 週${q.dep_wd}出發${r?`，最低 ${r.price} 元，${NAMES[r.dest]||r.dest}`:"，沒有符合預算的票"}">
+        ${i}<span class="p">${r?r.price.toLocaleString():done?"—":"…"}</span>${r?`<span class="d">${r.dest}</span>`:""}</button>`;
+    } else html+=`<div class="day ${ret?"ret":stay?"stay":""}">${i}</div>`;
+  }
+  $("grid").innerHTML=html;
+  $("legend").innerHTML=lo!=null?`<i style="background:var(--pass)"></i>最低價 <i style="background:var(--t1)"></i><i style="background:var(--t3)"></i><i style="background:var(--t4)"></i>由便宜到貴　點日期看當天所有目的地`:"有色的格子是出發日，點一下看當天的票";
+}
+$("months").onclick=e=>{const b=e.target.closest("button");if(!b)return;month=b.dataset.m;userPickedMonth=true;calendar();};
+$("grid").onclick=e=>{const b=e.target.closest("button.dep");if(!b)return;selDate=selDate===b.dataset.d?null:b.dataset.d;calendar();list();
+  if(selDate) $("listTitle").scrollIntoView({behavior:"smooth",block:"start"});};
+
+// ---------- 票價列表 ----------
 function list(){
-  let rows=job.results.filter(x=>!filterC||COUNTRY[x.dest]===filterC);
-  const cmp={price:(a,b)=>a.price-b.price,date:(a,b)=>a.dep.localeCompare(b.dep)||a.price-b.price,dest:(a,b)=>a.dest.localeCompare(b.dest)||a.price-b.price}[sortBy];
-  rows.sort(cmp);
-  if(!rows.length){$("list").innerHTML=`<div class="empty">${job.status==="done"?"沒有找到低於預算的直航來回票<br><small>可以試著提高預算、增加目的地或拉長期間</small>":"查詢中，找到的票會出現在這裡…"}</div>`;return}
-  $("list").innerHTML=rows.map(x=>`
-    <a class="card" href="${esc(x.link)}" target="_blank" rel="noopener">
-      <div class="top"><span class="route">${esc(job.query.origin)} ⇄ ${esc(x.dest)}<span class="tag">${esc(NAMES[x.dest]||x.dest)}</span></span>
-      <span class="price">${x.price.toLocaleString()}</span></div>
-      <div class="row">去 ${x.dep}（${wd(x.dep)}）${x.dep_time?" "+esc(x.dep_time):""}${x.flight?" · "+esc(x.flight):""}</div>
-      <div class="row">回 ${x.ret}（${wd(x.ret)}）${x.ret_time?" "+esc(x.ret_time):""}<span class="tag">${x.source==="google"?"Google Flights":"Aviasales"}</span></div>
+  let rs=rows(); if(selDate) rs=rs.filter(r=>r.dep===selDate);
+  rs.sort(sortBy==="price"?(a,b)=>a.price-b.price:(a,b)=>a.dep.localeCompare(b.dep)||a.price-b.price);
+  $("listTitle").textContent=selDate?`${md(selDate)} 週${wdOf(selDate)}出發`:`所有票價（${rs.length}）`;
+  if(!rs.length){
+    $("list").innerHTML=`<div class="empty">${job.status==="done"?"沒有符合預算的直飛票。可以提高預算、多選幾個目的地，或拉長出發期間。":"還在搜尋，找到的票會陸續出現在這裡。"}</div>`;return;
+  }
+  $("list").innerHTML=rs.map(r=>`
+    <a class="tix" href="${esc(r.link)}" target="_blank" rel="noopener">
+      <div class="tix-main">
+        <div class="tix-codes">${esc(job.query.origin)} ⇄ ${esc(r.dest)}<span>${esc(NAMES[r.dest]||r.dest)}</span></div>
+        <div class="tix-when">去 ${md(r.dep)} 週${wdOf(r.dep)}${r.dep_time?" "+esc(r.dep_time):""}<br>回 ${md(r.ret)} 週${wdOf(r.ret)}${r.ret_time?" "+esc(r.ret_time):""}</div>
+        <div class="tix-when">${r.airline?esc(r.flight||r.airline)+"，":""}${r.source==="google"?"Google Flights":"Aviasales"} 報價</div>
+      </div>
+      <div class="tix-price"><b>${r.price.toLocaleString()}</b><small>來回 NT$</small></div>
     </a>`).join("");
 }
+$("sort").onchange=e=>{sortBy=e.target.value;list();};
+
+function draw(){ header(); pills(); calendar(); list(); }
 async function poll(){
   try{
     const r=await fetch(`/api/job/${JID}`,{cache:"no-store"});
-    if(r.status===404){$("title").textContent="找不到這筆查詢";$("stage").textContent="結果只保留 2 小時，請重新查詢。";$("pbar").style.width="0";return}
-    job=await r.json(); header(); filters(); list();
+    if(r.status===404){$("codes").textContent="找不到這次搜尋";$("stage").textContent="搜尋結果只保留 2 小時，請回首頁重新搜尋。";$("pbar").style.width="0";return}
+    job=await r.json(); draw();
     if(job.status==="done"||job.status==="error") return;
   }catch(e){}
-  timer=setTimeout(poll,1500);
+  setTimeout(poll,1500);
 }
-$("share").onclick=async()=>{
-  try{ if(navigator.share){await navigator.share({title:document.title,url:location.href});return}
-    await navigator.clipboard.writeText(location.href); $("share").textContent="已複製 ✓"; }catch(e){}
-};
+$("share").onclick=async()=>{try{ if(navigator.share) return await navigator.share({title:document.title,url:location.href});
+  await navigator.clipboard.writeText(location.href); $("share").textContent="已複製連結"; }catch(e){}};
 poll();
 </script>
 </body>

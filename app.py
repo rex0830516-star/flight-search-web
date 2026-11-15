@@ -14,6 +14,8 @@ from flask import Flask, abort, jsonify, render_template, request
 import search
 
 app = Flask(__name__)
+app.json.sort_keys = False   # 保持機場清單原本的順序（日本、韓國、中國）
+app.jinja_env.policies["json.dumps_kwargs"] = {"sort_keys": False}
 
 JOB_TTL = 2 * 3600            # 結果保留 2 小時（網址可分享）
 MAX_ACTIVE = int(os.environ.get("MAX_ACTIVE", "3"))     # 全站同時執行的查詢數
