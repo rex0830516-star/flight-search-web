@@ -431,14 +431,25 @@ def run_search(q, job, tp_fetch_fn=tp_fetch, gf_query_fn=gf_query):
         else:                              # 查詢失敗，保守視為可能有
             alive.append(dest)
 
-    # 2) 正式查詢：Aviasales 沒資料的日期優先，再依日期由近到遠
+    # 2) 正式查詢：依日期由近到遠，同一天的目的地全部查完才換下一天（查到的範圍是連續區間）
     probed = {(d, dest) for d, _r, dest in probe_tasks}
     main = [(d, r, dest) for d, r in trips for dest in alive if (d, dest) not in probed]
-    main.sort(key=lambda t: ((t[2], t[0].isoformat()) in tp_seen, t[0]))
+    main.sort(key=lambda t: (t[0], t[2]))
     uncached = sum(1 for d, r, dest in main if gf_cached(q.origin, d, r, dest) is None)
     job["total"] = len(tp_list) + stats["net"] + min(uncached, budget[0])
     job["stage"] = "查詢 Google Flights（較慢）"
     _, skipped = run_tasks(main)
+
+    # 本次 Google 查詢涵蓋的出發日區間
+    deps = [d for d, _ in trips]
+    if skipped and alive:
+        nxt = min(t[0] for t in skipped)
+        done_deps = [d for d in deps if d < nxt]
+        job["coverage"] = {"from": deps[0].isoformat(), "to": done_deps[-1].isoformat() if done_deps else None,
+                           "next": nxt.isoformat(), "end": deps[-1].isoformat(), "complete": False}
+    else:
+        job["coverage"] = {"from": deps[0].isoformat(), "to": deps[-1].isoformat(), "next": None,
+                           "end": deps[-1].isoformat(), "complete": True}
 
     # 說明
     if dead:

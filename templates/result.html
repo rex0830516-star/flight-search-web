@@ -49,6 +49,11 @@ let job=null, dest="", month=null, selDate=null, sortBy="price", userPickedMonth
 function rows(){ return job.results.filter(r=>!dest||r.dest===dest||(dest.length===2&&COUNTRY[r.dest]===dest)); }
 
 // ---------- 頂部摘要 ----------
+function p0(){
+  const q=job.query;
+  const p=new URLSearchParams({origin:q.origin,dep_wd:WD.indexOf(q.dep_wd),ret_wd:WD.indexOf(q.ret_wd),ret_weeks:q.ret_weeks||0,start:q.start,end:q.end,price:q.price_limit});
+  q.dests.forEach(d=>p.append("dest",d)); return p.toString();
+}
 function header(){
   const q=job.query;
   $("codes").textContent=`${q.origin} ⇄ ${q.dests.length===1?q.dests[0]:q.dests.length+" 個機場"}`;
@@ -59,9 +64,17 @@ function header(){
   $("stage").textContent=job.status==="done"?`搜尋完成，找到 ${job.results.length} 個符合預算的日期與目的地`
     :job.status==="error"?"搜尋沒有完成，請回上一頁再試一次"
     :`${job.stage}，${job.done}/${job.total}，已找到 ${job.results.length} 筆`;
-  $("notes").innerHTML=job.notes.map(n=>`<div class="note warn">${esc(n)}</div>`).join("");
-  const p=new URLSearchParams({origin:q.origin,dep_wd:WD.indexOf(q.dep_wd),ret_wd:WD.indexOf(q.ret_wd),ret_weeks:q.ret_weeks||0,start:q.start,end:q.end,price:q.price_limit});
-  q.dests.forEach(d=>p.append("dest",d)); $("edit").href="/?"+p;
+  // 不顯示一長串提示，只告訴使用者這次查到哪一段日期
+  const cv=job.coverage, done2=job.status==="done";
+  if(done2&&cv&&!cv.complete){
+    const nx=new URLSearchParams(p0()); nx.set("start",cv.next);
+    $("notes").innerHTML=`<div class="cover">
+      <div>${cv.to?`這次即時查詢的範圍是<b>${md(cv.from)}（${wdOf(cv.from)}）～ ${md(cv.to)}（${wdOf(cv.to)}）</b>出發。`:"這次的查詢量已用完。"}想查<b>${md(cv.next)}（${wdOf(cv.next)}）</b>之後的日期，請再查一次。</div>
+      <a class="cover-btn" href="/?${nx}">查詢下一段：${md(cv.next)} ～ ${md(cv.end)}</a></div>`;
+  } else if(done2&&cv&&cv.complete&&q.use_gf){
+    $("notes").innerHTML=`<div class="cover"><div>已查完 <b>${md(cv.from)} ～ ${md(cv.end)}</b> 之間所有的出發日。</div></div>`;
+  } else $("notes").innerHTML="";
+  $("edit").href="/?"+p0();
 }
 
 // ---------- 目的地篩選 ----------

@@ -66,14 +66,6 @@
       <label class="fieldlabel" for="price">來回預算上限</label>
       <div class="money"><span>NT$</span><input class="input" type="number" id="price" min="500" step="100" inputmode="numeric"></div>
 
-      <details class="adv">
-        <summary>資料來源與預估時間</summary>
-        <label class="chk"><input type="checkbox" id="src_tp" {% if tp_enabled %}checked{% else %}disabled{% endif %}>
-          <span>Aviasales 快取<small>10 到 40 秒，別人最近搜過的價格{% if not tp_enabled %}（伺服器尚未設定，暫不可用）{% endif %}</small></span></label>
-        <label class="chk"><input type="checkbox" id="src_gf" {% if not tp_enabled %}checked{% endif %}>
-          <span>Google Flights 即時查詢<small>較慢，每次最多實際查 {{gf_max}} 組日期與機場；沒有直飛的航線會自動略過</small></span></label>
-        <div class="note" id="estimate"></div>
-      </details>
 
       <div class="note err" id="err" hidden></div>
       <button class="go" id="go" type="submit">搜尋直飛票</button>
@@ -152,13 +144,6 @@ function render(){
   $("startLbl").textContent=fmtDay($("start").value); $("endLbl").textContent=fmtDay($("end").value);
   const sel=[...S.dest].sort().join();
   $("quick").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.set===sel));
-  const n2=tripCount(),el=$("estimate"),gf=$("src_gf").checked;
-  if(!n2){el.className="note err";el.textContent="這段期間沒有符合的出發日，請調整日期。";return}
-  const need=n2*S.dest.size;
-  el.className="note"+(gf&&need>GF_MAX?" warn":"");
-  el.textContent=`共 ${n2} 個出發日 × ${S.dest.size} 個機場。`+(gf?(need>GF_MAX
-    ?`Google 需查 ${need} 組，單次最多 ${GF_MAX} 組，查不完的部分再搜一次會接著查。`
-    :`Google 約需 ${Math.max(1,Math.round(need*0.7/60))} 分鐘。`):"");
 }
 
 // ---------- 下拉月曆（選出發區間） ----------
@@ -276,7 +261,7 @@ $("originBtn").onclick=()=>openMenu("origin");
 $("destBtn").onclick=()=>openMenu("dest");
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
 document.addEventListener("click",e=>{const path=e.composedPath();if(mode&&!path.includes(dd)&&!path.some(n=>n.classList&&n.classList.contains("slot")))closeMenu()});
-["price","src_tp","src_gf"].forEach(id=>$(id).addEventListener("input",render));
+$("price").addEventListener("input",render);
 
 // ---------- 帶入上次條件 / 網址參數 ----------
 (function init(){
@@ -291,8 +276,6 @@ document.addEventListener("click",e=>{const path=e.composedPath();if(mode&&!path
   $("start").value=p.start&&p.start>=iso(today)?p.start:iso(today);
   $("end").value=p.end&&p.end>=iso(today)?p.end:iso(end);
   $("price").value=p.price||7500;
-  if(last.src_gf!==undefined&&!$("src_gf").disabled) $("src_gf").checked=last.src_gf;
-  if(last.src_tp!==undefined&&!$("src_tp").disabled) $("src_tp").checked=last.src_tp;
   render();
 })();
 
@@ -304,14 +287,14 @@ $("go").onclick=async()=>{
   fd.append("origin",S.origin); S.dest.forEach(d=>fd.append("dest",d));
   fd.append("dep_wd",S.dep); fd.append("ret_wd",S.ret); fd.append("ret_weeks",S.weeks);
   fd.append("start",$("start").value); fd.append("end",$("end").value); fd.append("price",$("price").value);
-  if($("src_tp").checked) fd.append("src_tp","1"); if($("src_gf").checked) fd.append("src_gf","1");
+  {% if tp_enabled %}fd.append("src_tp","1");{% endif %} fd.append("src_gf","1");
   const w=window.open("about:blank","_blank");
   if(w) w.document.write('<meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;padding:24px;background:#13233F;color:#fff">正在建立搜尋…</body>');
   $("go").disabled=true; $("go").textContent="搜尋中…";
   try{
     const r=await fetch("/api/search",{method:"POST",body:fd}); const j=await r.json();
     if(!j.ok) throw new Error(j.error||"搜尋沒有成功，請再試一次。");
-    store.set("last",{origin:S.origin,dest:[...S.dest],dep_wd:S.dep,ret_wd:S.ret,ret_weeks:S.weeks,start:$("start").value,end:$("end").value,price:$("price").value,src_tp:$("src_tp").checked,src_gf:$("src_gf").checked});
+    store.set("last",{origin:S.origin,dest:[...S.dest],dep_wd:S.dep,ret_wd:S.ret,ret_weeks:S.weeks,start:$("start").value,end:$("end").value,price:$("price").value});
     if(w) w.location.href=j.url; else location.href=j.url;
   }catch(e){ if(w) w.close(); err.textContent=e.message; err.hidden=false; err.scrollIntoView({behavior:"smooth",block:"center"}); }
   finally{ $("go").disabled=false; $("go").textContent="搜尋直飛票"; }

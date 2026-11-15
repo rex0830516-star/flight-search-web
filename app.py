@@ -98,7 +98,9 @@ def api_job(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    return jsonify({k: job[k] for k in ("id", "status", "stage", "done", "total", "results", "notes", "query")})
+    out = {k: job[k] for k in ("id", "status", "stage", "done", "total", "results", "notes", "query")}
+    out["coverage"] = job.get("coverage")
+    return jsonify(out)
 
 
 @app.get("/healthz")
