@@ -14,7 +14,7 @@ from flask import Flask, abort, jsonify, render_template, request
 import search
 
 app = Flask(__name__)
-app.json.sort_keys = False   # 保持機場清單原本的順序（日本、韓國、中國）
+app.json.sort_keys = False   # 保持機場清單原本的順序（日本、韓國、中國、泰國）
 app.jinja_env.policies["json.dumps_kwargs"] = {"sort_keys": False}
 
 JOB_TTL = 2 * 3600            # 結果保留 2 小時（網址可分享）
@@ -98,7 +98,9 @@ def api_job(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    return jsonify({k: job[k] for k in ("id", "status", "stage", "done", "total", "results", "notes", "query")})
+    out = {k: job[k] for k in ("id", "status", "stage", "done", "total", "results", "notes", "query")}
+    out["coverage"] = job.get("coverage")
+    return jsonify(out)
 
 
 @app.get("/healthz")

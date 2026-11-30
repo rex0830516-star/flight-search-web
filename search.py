@@ -36,6 +36,8 @@ AIRPORTS = {
                     "CKG": "重慶", "WUH": "武漢", "TSN": "天津", "TAO": "青島", "NGB": "寧波", "CSX": "長沙",
                     "KMG": "昆明", "XIY": "西安", "WNZ": "溫州", "CGO": "鄭州", "HFE": "合肥", "SYX": "三亞",
                     "HAK": "海口", "DLC": "大連", "SHE": "瀋陽", "JJN": "泉州"}),
+    "TH": ("泰國", {"BKK": "曼谷蘇凡納布", "DMK": "曼谷廊曼", "CNX": "清邁", "HKT": "普吉",
+                    "USM": "蘇美島", "KBV": "喀比", "UTP": "芭達雅", "CEI": "清萊"}),
 }
 AIRPORT_NAME = {k: v for _, (_, m) in AIRPORTS.items() for k, v in m.items()}
 AIRPORT_COUNTRY = {k: c for c, (_, m) in AIRPORTS.items() for k in m}
